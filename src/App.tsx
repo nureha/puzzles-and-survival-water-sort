@@ -2,18 +2,25 @@ import { useState, useRef, useEffect } from 'react';
 import { TubeGrid } from './components/TubeGrid';
 import { SolutionList } from './components/SolutionList';
 import { SimulationPanel } from './components/SimulationPanel';
-import { SaveModal } from './components/SaveModal';
 import { ShapeLegend } from './components/ShapeLegend';
-import { useSaves } from './hooks/useSaves';
+import { useSavedBoard } from './hooks/useSavedBoard';
 import { validateTubes, validateColorCounts } from './solver/constraints';
 import { applyMove, isValidMove } from './solver/bfs';
 import { uiToInternal, internalToUI, normalizeTube } from './solver/types';
 import { inferUnknowns } from './solver/infer';
 import { formatTubes } from './report/formatBoard';
 import { detectReveal } from './reveal';
-import { applyRevealToEntry, applyRevealToInitial, isStartState } from './board';
+import {
+  applyRevealToEntry,
+  applyRevealToInitial,
+  applyRevealAtOrigins,
+  applyConfirms,
+  revertConfirms,
+  traceOrigins,
+  isStartState,
+  isInitialState,
+} from './board';
 import type { UITube, SolveResult, Move } from './solver/types';
-import type { SaveEntry } from './hooks/useSaves';
 import type { WorkerOutMessage } from './solver/solver.worker';
 import type { DeepWorkerOutMessage } from './solver/deep-solver.worker';
 import './App.css';
@@ -22,8 +29,9 @@ function makeEmptyTubes(count: number): UITube[] {
   return Array.from({ length: count }, () => ['', '', '', ''] as UITube);
 }
 
-// For each tube with at least one entry, fill trailing empty slots with '?'.
-// Represents hidden liquid at the bottom that the user hasn't entered yet.
+// 入力されていない下側のセルを '?' で埋める。
+// 盤面は下詰め（UITube の index 3 が底）なので、底側が空のままの試験管は
+// 「見えていない液体がある」入力途中の状態を意味する。空の試験管には触れない。
 function autoFillUnknown(tubes: UITube[]): UITube[] {
   return tubes.map(tube => {
     if (!tube.some(c => c !== '')) return tube;
@@ -59,15 +67,13 @@ function App() {
   const [deepSolving, setDeepSolving] = useState(false);
   const [deepThreshold, setDeepThreshold] = useState(0);
   const [resultIsResearch, setResultIsResearch] = useState(false);
-  const [activeEntryId, setActiveEntryId] = useState<string | null>(null);
   const [mode, setMode] = useState<'solver' | 'simulation'>('solver');
   const [simHistory, setSimHistory] = useState<UITube[][]>([]);
-  const [showSaveModal, setShowSaveModal] = useState(false);
   const [copied, setCopied] = useState(false);
   const workerRef = useRef<Worker | null>(null);
   const deepWorkerRef = useRef<Worker | null>(null);
   const resultPanelRef = useRef<HTMLDivElement>(null);
-  const { saves, save, remove, overwrite } = useSaves();
+  const { savedBoard, saveBoard } = useSavedBoard();
 
   useEffect(() => {
     return () => {
@@ -98,22 +104,25 @@ function App() {
     setResult(null);
     setError(null);
     resetProgress();
-    setActiveEntryId(null);
   };
 
   const handleTubesChange = (newTubes: UITube[]) => {
     setError(validateColorCounts(newTubes));
 
-    // active entry があれば、判明/訂正を保存データへ自動反映（再探索・ステップ送りとは独立）。
-    // speculative の途中盤面は ? セルが移動し得るため、誤書き込みを避けてスキップする
-    // （partial の露出手順や、スタート状態での判明・訂正は安全に反映される）。
-    if (activeEntryId && !(result?.type === 'speculative' && !isStartState(newTubes))) {
-      const entry = saves.find(s => s.id === activeEntryId);
-      if (entry) {
-        const updated = applyRevealToEntry(entry.tubes, tubes, newTubes);
-        if (JSON.stringify(updated) !== JSON.stringify(entry.tubes)) {
-          overwrite(activeEntryId, updated);
-        }
+    // speculative の途中盤面では ? 由来セルが移動しているため、単純な座標比較では
+    // 書き戻せない。traceOrigins で各セルの元座標を引いてから反映する。
+    const specOrigins =
+      result?.type === 'speculative' && initialTubes && !isStartState(newTubes)
+        ? traceOrigins(initialTubes, result.moves, completedCount)
+        : null;
+
+    // 保存盤面があれば、判明/訂正をそこへ自動反映（再探索・ステップ送りとは独立）。
+    if (savedBoard) {
+      const updated = specOrigins
+        ? applyRevealAtOrigins(savedBoard.tubes, specOrigins, tubes, newTubes)
+        : applyRevealToEntry(savedBoard.tubes, tubes, newTubes);
+      if (JSON.stringify(updated) !== JSON.stringify(savedBoard.tubes)) {
+        saveBoard(updated);
       }
     }
 
@@ -122,8 +131,13 @@ function App() {
     // partial の手順は '?' セルを動かさないので、判明色は initialTubes の同じ内部
     // インデックスへ埋め戻せる（applyRevealToInitial のコメント参照）。埋め戻さないと
     // ステップ戻しで initialTubes から再生した瞬間、入力済みの判明色がすべて ? に戻る。
-    // speculative は ? 由来のセルが移動して同一セルの保証が無いため埋め戻さない。
     if (result && detectReveal(tubes, newTubes)) {
+      // speculative も元座標が分かるので元レイアウトへ畳み込める。畳み込んでおかないと、
+      // ステップ送り（initialTubes からの再生）で手入力した判明色が消えてしまう。
+      if (result.type === 'speculative' && specOrigins && initialTubes) {
+        const folded = applyRevealAtOrigins(initialTubes, specOrigins, tubes, newTubes);
+        if (movesRemainValid(folded, result.moves)) setInitialTubes(folded);
+      }
       if (result.type === 'partial' && initialTubes) {
         const folded = applyRevealToInitial(initialTubes, tubes, newTubes);
         // '?' が具体色に変わると注ぎ出すブロックが伸び、手順が成立しなくなることがある
@@ -187,6 +201,11 @@ function App() {
     setInitialTubes(board);
     setResultIsResearch(isResearch);
 
+    // 初期状態（空き1本以上＋他は満杯）から解き始めるときだけ、その盤面を記憶しておく。
+    // 「最初からやり直す」の戻り先になり、手順中に判明した色もここへ書き戻される。
+    // 再探索は途中盤面が起点なので保存しない。
+    if (!isResearch && isInitialState(board)) saveBoard(board);
+
     if (deepMode) {
       workerRef.current?.terminate();
       deepWorkerRef.current?.terminate();
@@ -247,36 +266,56 @@ function App() {
     worker.postMessage(board);
   };
 
-  const handleSolve = () => runSolve(tubes, false);
+  const handleSolve = () => {
+    // 入力の省略を補ってから解く: 底側が未入力の試験管は ? で埋め、
+    // 一意に決まる ? は具体色へ推定する。補完後の盤面がそのまま保存対象になる。
+    const board = inferUnknowns(autoFillUnknown(tubes));
+    setTubes(board);
+    runSolve(board, false);
+  };
 
   const handleStepToggle = (index: number) => {
     if (!result || !('moves' in result) || !initialTubes) return;
     const moves = result.moves;
+    const forward = index === completedCount;
+    if (!forward && index !== completedCount - 1) return;
 
-    if (index === completedCount) {
-      setTubes(prev => {
-        const state = prev.map(uiToInternal);
-        const next = applyMove(state, moves[index].from, moves[index].to);
-        return next.map(internalToUI);
-      });
-      setCompletedCount(c => c + 1);
-    } else if (index === completedCount - 1) {
-      let state = initialTubes.map(uiToInternal);
-      for (let i = 0; i < index; i++) {
-        state = applyMove(state, moves[i].from, moves[i].to);
+    // 推定手を実行した＝その推定が当たっていたということなので、? を推定色へ置き換える。
+    // チェックを外したら元の ? に戻す（手で別の色に訂正していた場合はそちらを残す）。
+    const confirms = moves[index].confirms ?? [];
+    const nextInitial = forward
+      ? applyConfirms(initialTubes, confirms)
+      : revertConfirms(initialTubes, confirms);
+
+    if (confirms.length > 0) {
+      setInitialTubes(nextInitial);
+      if (savedBoard) {
+        saveBoard(
+          forward
+            ? applyConfirms(savedBoard.tubes, confirms)
+            : revertConfirms(savedBoard.tubes, confirms),
+        );
       }
-      setTubes(state.map(internalToUI));
-      setCompletedCount(c => c - 1);
     }
+
+    // 確定済みの色を反映した元盤面から再生し直す。現在盤面に1手足す方式だと、
+    // 確定・取り消しで変わったセルが盤面に乗らない。
+    const replayTo = forward ? index + 1 : index;
+    let state = nextInitial.map(uiToInternal);
+    for (let i = 0; i < replayTo; i++) {
+      state = applyMove(state, moves[i].from, moves[i].to);
+    }
+    setTubes(state.map(internalToUI));
+    setCompletedCount(replayTo);
   };
 
-  const handleLoad = (entry: SaveEntry) => {
-    setTubeCount(entry.tubes.length);
-    setTubes(entry.tubes);
+  const handleRestart = () => {
+    if (!savedBoard) return;
+    setTubeCount(savedBoard.tubes.length);
+    setTubes(savedBoard.tubes);
     setResult(null);
     setError(null);
     resetProgress();
-    setActiveEntryId(entry.id);
   };
 
   const handleReset = () => {
@@ -293,7 +332,6 @@ function App() {
     setCompletedCount(0);
     setInitialTubes(null);
     setResultIsResearch(false);
-    setActiveEntryId(null);
     setSimHistory([]);
   };
 
@@ -406,11 +444,8 @@ function App() {
                 <button className="solve-btn" onClick={handleSolve} disabled={solving || deepSolving}>
                   {solving || deepSolving ? '解いています...' : '解く'}
                 </button>
-                <button className="save-load-btn" onClick={() => {
-                  setTubes(inferUnknowns(autoFillUnknown(tubes)));
-                  setShowSaveModal(true);
-                }}>
-                  保存 / 読み込み
+                <button className="save-load-btn" onClick={handleRestart} disabled={!savedBoard}>
+                  最初からやり直す
                 </button>
                 {window.location.hostname === 'localhost' && (
                   <button className="save-load-btn" onClick={handleCopyState}>
@@ -424,9 +459,6 @@ function App() {
             </>
           ) : (
             <div className="action-row">
-              <button className="save-load-btn" onClick={() => setShowSaveModal(true)}>
-                保存 / 読み込み
-              </button>
               <button className="save-load-btn" onClick={handleClear}>
                 クリア
               </button>
@@ -465,28 +497,11 @@ function App() {
               onStepToggle={handleStepToggle}
               onReset={handleReset}
               onResearch={() => runSolve(tubes, true)}
-              onRestart={(() => {
-                const active = activeEntryId ? saves.find(s => s.id === activeEntryId) : undefined;
-                return active ? () => handleLoad(active) : undefined;
-              })()}
               isResearch={resultIsResearch}
             />
           )}
         </div>
       </div>
-
-      {showSaveModal && (
-        <SaveModal
-          tubes={tubes}
-          saves={saves}
-          activeEntryId={activeEntryId}
-          onSave={(name, board) => setActiveEntryId(save(name, board))}
-          onLoad={handleLoad}
-          onDelete={id => { remove(id); if (id === activeEntryId) setActiveEntryId(null); }}
-          onOverwrite={(id, board) => { overwrite(id, board); setActiveEntryId(id); }}
-          onClose={() => setShowSaveModal(false)}
-        />
-      )}
     </div>
   );
 }

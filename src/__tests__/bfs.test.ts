@@ -247,6 +247,35 @@ describe('solve – speculative (few unknowns)', () => {
     expect(result.moves.length).toBeGreaterThan(0);
   });
 
+  test('confirms を元盤面へ適用すると、ソルバーが想定した盤面になる', () => {
+    const board = twoUnknownBoard();
+    const result = solve(board);
+    expect(result.type).toBe('speculative');
+    if (result.type !== 'speculative') return;
+
+    const state: PuzzleState = board.map(tube => [...tube]);
+    for (const { tube, index, color } of result.moves.flatMap(m => m.confirms ?? [])) {
+      expect(board[tube][index]).toBe('?'); // 元座標は必ず ? のセル
+      state[tube][index] = color;
+    }
+    expect(state.some(tube => tube.includes('?'))).toBe(false);
+
+    // 確定済みの盤面では、返された手順がそのまま最後まで通る
+    let replay = state;
+    for (const move of result.moves) {
+      expect(isValidMove(replay, move.from, move.to)).toBe(true);
+      replay = applyMove(replay, move.from, move.to);
+    }
+    expect(isGoal(replay)).toBe(true);
+  });
+
+  test('推定でない手には confirms が付かない', () => {
+    const result = solve([['A', 'A', 'A'], ['B', 'B', 'B', 'B'], ['A']]);
+    expect(result.type).toBe('solved');
+    if (result.type !== 'solved') return;
+    expect(result.moves.every(m => m.confirms === undefined)).toBe(true);
+  });
+
   test('returns partial when no filling of the unknowns is solvable', () => {
     // Two full mixed tubes, no buffer: unsolvable regardless of the single ? filling.
     const state: PuzzleState = [
