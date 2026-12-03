@@ -336,6 +336,12 @@ function App() {
   };
 
   const handleModeChange = (next: 'solver' | 'simulation') => {
+    // シミュレーションへ切り替える瞬間が「入力を終えて操作に移る」契機なので、
+    // ソルバーの「解く」と同じ補完をここでも走らせる。補完しないまま操作に入ると、
+    // 未入力の下側セルが空のままになり、有効手が実際のゲームとずれる。
+    if (next === 'simulation') {
+      setTubes(inferUnknowns(autoFillUnknown(tubes)));
+    }
     setMode(next);
     setSimHistory([]);
   };
