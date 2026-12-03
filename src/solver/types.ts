@@ -11,6 +11,14 @@ export type InternalColor = string;
 export type InternalTube = InternalColor[];
 export type PuzzleState = InternalTube[];
 
+// 推定解で ? に当てた色。tube / index は「元盤面」の InternalTube 座標を指す。
+// 手順を進めてこのセルの色が実際に見えた時点で、元盤面へ埋め戻すために使う。
+export type ConfirmedCell = {
+  tube: number;
+  index: number;
+  color: string;
+};
+
 export type Move = {
   from: number;
   to: number;
@@ -18,6 +26,10 @@ export type Move = {
   // この手を適用した直後にトップが '?' になる試験管（0 起点）。
   // 1手は from 1本しか減らさないため、露出する試験管は高々1本。
   revealsTube?: number;
+  // この手を実行すると色が判明する ? 由来セル（推定解のみ）。
+  // 注ぎ出すブロック内の ? 由来セルと、注ぎ先トップの ? 由来セルが対象。
+  // 同じセルは最初に判明する手にだけ載る。
+  confirms?: ConfirmedCell[];
 };
 
 export type RevealHint = {

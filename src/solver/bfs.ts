@@ -1,4 +1,4 @@
-import type { PuzzleState, Move, SolveResult, RevealHint } from './types';
+import type { PuzzleState, Move, SolveResult, RevealHint, ConfirmedCell } from './types';
 
 export function topColor(tube: string[]): string | null {
   return tube.length === 0 ? null : tube[tube.length - 1];
@@ -269,36 +269,63 @@ function enumerateAssignments(pool: string[], limit: number): string[][] | null 
 }
 
 // Tracks which moves touch cells that originated from a ? position.
+// The parallel array holds each cell's ORIGIN coordinate in initialState (null when the
+// cell was already a known color), so a move can report both that it is speculative and
+// which original ? cells it pins down.
 function markSpeculativeMoves(initialState: PuzzleState, testState: PuzzleState, moves: Move[]): Move[] {
-  // Parallel isQ array mirrors testState
-  let isQ = testState.map(tube => tube.map(() => false));
+  type Origin = { tube: number; index: number } | null;
+  let origin: Origin[][] = testState.map(tube => tube.map(() => null));
 
   // Mark positions that were ? in initialState
   for (let ti = 0; ti < initialState.length; ti++) {
     for (let li = 0; li < initialState[ti].length; li++) {
-      if (initialState[ti][li] === '?') isQ[ti][li] = true;
+      if (initialState[ti][li] === '?') origin[ti][li] = { tube: ti, index: li };
     }
   }
+
+  // 同じ ? セルを複数の手で重複して確定させない（最初に判明する手にだけ載せる）。
+  const alreadyConfirmed = new Set<string>();
 
   return moves.map(move => {
     const src = testState[move.from];
     const count = topConsecutiveCount(src);
-    const srcIsQ = isQ[move.from].slice(src.length - count).some(Boolean);
+    const movedOrigins = origin[move.from].slice(src.length - count);
+    const srcIsQ = movedOrigins.some(o => o !== null);
     // Speculative if we are pouring directly onto a ?-origin cell
     // (the current top of the destination is ?-origin).
     // Checking the whole tube is too broad — a ? buried below known cells
     // does not make a C→C pour speculative.
-    const dstLen = isQ[move.to].length;
-    const dstAdjacentIsQ = dstLen > 0 && isQ[move.to][dstLen - 1];
+    const dstLen = origin[move.to].length;
+    const dstOrigin = dstLen > 0 ? origin[move.to][dstLen - 1] : null;
+    const dstAdjacentIsQ = dstOrigin !== null;
 
-    // Move the isQ flags along with the cells
-    const nextIsQ = isQ.map(t => [...t]);
-    const movedFlags = nextIsQ[move.from].splice(nextIsQ[move.from].length - count, count);
-    nextIsQ[move.to].push(...movedFlags);
-    isQ = nextIsQ;
+    // 注ぎ出すブロックの ? 由来セルは動いて見えるので色が判明する。
+    // 注ぎ先トップが ? 由来なら、そこへ注げたこと自体が色の一致を裏づける。
+    const confirms: ConfirmedCell[] = [];
+    const push = (o: Origin, color: string) => {
+      if (!o) return;
+      const key = `${o.tube}:${o.index}`;
+      if (alreadyConfirmed.has(key)) return;
+      alreadyConfirmed.add(key);
+      confirms.push({ ...o, color });
+    };
+    for (let k = 0; k < count; k++) {
+      push(movedOrigins[k], src[src.length - count + k]);
+    }
+    push(dstOrigin, testState[move.to][dstLen - 1]);
+
+    // Move the origins along with the cells
+    const nextOrigin = origin.map(t => [...t]);
+    const moved = nextOrigin[move.from].splice(nextOrigin[move.from].length - count, count);
+    nextOrigin[move.to].push(...moved);
+    origin = nextOrigin;
 
     testState = applyMove(testState, move.from, move.to);
-    return { ...move, isSpeculative: srcIsQ || dstAdjacentIsQ };
+    return {
+      ...move,
+      isSpeculative: srcIsQ || dstAdjacentIsQ,
+      ...(confirms.length > 0 ? { confirms } : {}),
+    };
   });
 }
 

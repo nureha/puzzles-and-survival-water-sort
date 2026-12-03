@@ -1,5 +1,14 @@
 import { describe, test, expect } from 'vitest';
-import { isStartState, applyRevealToEntry, applyRevealToInitial } from '../board';
+import {
+  isStartState,
+  isInitialState,
+  applyConfirms,
+  revertConfirms,
+  traceOrigins,
+  applyRevealAtOrigins,
+  applyRevealToEntry,
+  applyRevealToInitial,
+} from '../board';
 import type { UITube } from '../solver/types';
 
 describe('isStartState', () => {
@@ -8,6 +17,21 @@ describe('isStartState', () => {
   });
   test('半端なボトルがあると false', () => {
     expect(isStartState([['A', 'B', '', '']])).toBe(false);
+  });
+});
+
+describe('isInitialState', () => {
+  test('空きが1本以上あり他が満杯なら true（? を含む満杯も可）', () => {
+    expect(isInitialState([['A', 'A', 'A', 'A'], ['B', '?', '?', '?'], ['', '', '', '']])).toBe(true);
+  });
+  test('空きが1本も無ければ false', () => {
+    expect(isInitialState([['A', 'A', 'A', 'A'], ['B', 'B', 'B', 'B']])).toBe(false);
+  });
+  test('半端なボトルがあると false', () => {
+    expect(isInitialState([['A', 'B', '', ''], ['', '', '', '']])).toBe(false);
+  });
+  test('全部空なら false（盤面未入力）', () => {
+    expect(isInitialState([['', '', '', ''], ['', '', '', '']])).toBe(false);
   });
 });
 
@@ -97,5 +121,81 @@ describe('applyRevealToInitial', () => {
     const oldT: UITube[] = [['A', 'B', 'C', '?']]; // internal ['?','C','B','A']
     const newT: UITube[] = [['A', 'B', 'C', 'E']];
     expect(applyRevealToInitial(initial, oldT, newT)).toEqual([['', '', '', 'E']]);
+  });
+});
+
+describe('applyConfirms / revertConfirms', () => {
+  // 内部座標 (tube, index) は index 0 が底。UITube ['B','B','?','?'] の内部は ['?','?','B','B']
+  const tubes: UITube[] = [['B', 'B', '?', '?']];
+
+  test('元座標の ? を推定色で埋める', () => {
+    expect(applyConfirms(tubes, [{ tube: 0, index: 1, color: 'C' }])).toEqual([['B', 'B', 'C', '?']]);
+  });
+
+  test('? でないセルには書き込まない', () => {
+    expect(applyConfirms(tubes, [{ tube: 0, index: 3, color: 'C' }])).toEqual(tubes);
+  });
+
+  test('推定色と一致するセルを ? に戻す', () => {
+    const confirmed: UITube[] = [['B', 'B', 'C', '?']];
+    expect(revertConfirms(confirmed, [{ tube: 0, index: 1, color: 'C' }])).toEqual(tubes);
+  });
+
+  test('手で別の色に訂正されたセルは戻さない', () => {
+    const corrected: UITube[] = [['B', 'B', 'D', '?']];
+    expect(revertConfirms(corrected, [{ tube: 0, index: 1, color: 'C' }])).toEqual(corrected);
+  });
+});
+
+describe('traceOrigins', () => {
+  // 試験管1 = B,B,?,?（内部 ['?','?','B','B']）, 試験管2 = 空
+  const initial: UITube[] = [['B', 'B', '?', '?'], ['', '', '', '']];
+
+  test('0手のときは元盤面の ? 位置をそのまま指す', () => {
+    const origins = traceOrigins(initial, [], 0);
+    expect(origins[0]).toEqual([
+      { tube: 0, index: 0 },
+      { tube: 0, index: 1 },
+      null,
+      null,
+    ]);
+    expect(origins[1]).toEqual([]);
+  });
+
+  test('注いだ先でも ? 由来セルは元座標を保つ', () => {
+    // B,B を空ボトルへ注ぐと試験管1 には ? 由来セルだけが残る
+    const origins = traceOrigins(initial, [{ from: 0, to: 1 }], 1);
+    expect(origins[0]).toEqual([{ tube: 0, index: 0 }, { tube: 0, index: 1 }]);
+    expect(origins[1]).toEqual([null, null]);
+  });
+
+  test('? 由来セル自体が移動しても元座標を保つ', () => {
+    // 試験管1 の ? 由来2マスを空ボトルへ移す（B を退かしてから）
+    const moves = [{ from: 0, to: 1 }, { from: 0, to: 2 }];
+    const board: UITube[] = [['B', 'B', '?', '?'], ['', '', '', ''], ['', '', '', '']];
+    const origins = traceOrigins(board, moves, 2);
+    expect(origins[0]).toEqual([]);
+    expect(origins[2]).toEqual([{ tube: 0, index: 0 }, { tube: 0, index: 1 }]);
+  });
+});
+
+describe('applyRevealAtOrigins', () => {
+  // 元盤面: 試験管1 = A,A,?,?（内部 ['?','?','A','A']）, 試験管2 = 空
+  const initial: UITube[] = [['A', 'A', '?', '?'], ['', '', '', '']];
+  const origins = traceOrigins(initial, [{ from: 0, to: 1 }], 1);
+  // 1手後の途中盤面: 試験管1 = ['','','?','?'], 試験管2 = ['','','A','A']
+  const mid: UITube[] = [['', '', '?', '?'], ['', '', 'A', 'A']];
+
+  test('途中盤面で判明した色を元盤面の該当セルへ書き戻す', () => {
+    const next: UITube[] = [['', '', 'D', '?'], ['', '', 'A', 'A']];
+    expect(applyRevealAtOrigins(initial, origins, mid, next)).toEqual([
+      ['A', 'A', 'D', '?'],
+      ['', '', '', ''],
+    ]);
+  });
+
+  test('? 由来でないセルの変更は書き戻さない', () => {
+    const next: UITube[] = [['', '', '?', '?'], ['', '', 'A', 'D']];
+    expect(applyRevealAtOrigins(initial, origins, mid, next)).toEqual(initial);
   });
 });
