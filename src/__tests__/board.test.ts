@@ -5,9 +5,8 @@ import {
   applyConfirms,
   revertConfirms,
   traceOrigins,
-  applyRevealAtOrigins,
+  applyEditsAtOrigins,
   applyRevealToEntry,
-  applyRevealToInitial,
 } from '../board';
 import type { UITube } from '../solver/types';
 
@@ -73,57 +72,6 @@ describe('applyRevealToEntry', () => {
 });
 
 // UITube は上→下（index 3 が底）。internal は下→上。
-describe('applyRevealToInitial', () => {
-  test('1個の判明色を元レイアウトの同じ内部インデックスへ埋め戻す', () => {
-    const initial: UITube[] = [['', '', 'A', '?']]; // internal ['?','A']
-    const oldT: UITube[] = [['', '', '', '?']]; // A を移動済みの途中盤面 internal ['?']
-    const newT: UITube[] = [['', '', '', 'B']]; // 露出した ? を B と判明
-    expect(applyRevealToInitial(initial, oldT, newT)).toEqual([['', '', 'A', 'B']]);
-  });
-
-  test('同時に複数判明しても全部埋め戻す', () => {
-    const initial: UITube[] = [['', '', 'A', '?'], ['', '', 'C', '?']];
-    const oldT: UITube[] = [['', '', '', '?'], ['', '', '', '?']];
-    const newT: UITube[] = [['', '', '', 'B'], ['', '', '', 'D']];
-    expect(applyRevealToInitial(initial, oldT, newT)).toEqual([
-      ['', '', 'A', 'B'],
-      ['', '', 'C', 'D'],
-    ]);
-  });
-
-  test('元レイアウトで既に具体色のセルは書き換えない', () => {
-    const initial: UITube[] = [['', '', 'A', 'C']]; // 底は既知の C
-    const oldT: UITube[] = [['', '', '', '?']];
-    const newT: UITube[] = [['', '', '', 'B']];
-    expect(applyRevealToInitial(initial, oldT, newT)).toEqual([['', '', 'A', 'C']]);
-  });
-
-  test('途中盤面で既に具体色だったセルは書き換えない（判明のみ反映）', () => {
-    const initial: UITube[] = [['', '', '?', '?']]; // internal ['?','?']
-    const oldT: UITube[] = [['', '', 'A', '?']]; // internal ['?','A'] — 上のセルは既知
-    const newT: UITube[] = [['', '', 'B', '?']]; // A→B の訂正（判明ではない）
-    expect(applyRevealToInitial(initial, oldT, newT)).toEqual([['', '', '?', '?']]);
-  });
-
-  test('本数・長さが食い違っても例外を投げず、対応するセルだけ埋め戻す', () => {
-    const initial: UITube[] = [['', '', 'A', '?'], ['', '', '', 'D']];
-    const oldT: UITube[] = [['', '', '', '?']]; // 1本しかない
-    const newT: UITube[] = [['', '', '', 'B']];
-    expect(() => applyRevealToInitial(initial, oldT, newT)).not.toThrow();
-    expect(applyRevealToInitial(initial, oldT, newT)).toEqual([
-      ['', '', 'A', 'B'],
-      ['', '', '', 'D'],
-    ]);
-  });
-
-  test('途中盤面のほうが長くても元レイアウトの長さ分だけ見る', () => {
-    const initial: UITube[] = [['', '', '', '?']]; // internal ['?']
-    const oldT: UITube[] = [['A', 'B', 'C', '?']]; // internal ['?','C','B','A']
-    const newT: UITube[] = [['A', 'B', 'C', 'E']];
-    expect(applyRevealToInitial(initial, oldT, newT)).toEqual([['', '', '', 'E']]);
-  });
-});
-
 describe('applyConfirms / revertConfirms', () => {
   // 内部座標 (tube, index) は index 0 が底。UITube ['B','B','?','?'] の内部は ['?','?','B','B']
   const tubes: UITube[] = [['B', 'B', '?', '?']];
@@ -151,22 +99,22 @@ describe('traceOrigins', () => {
   // 試験管1 = B,B,?,?（内部 ['?','?','B','B']）, 試験管2 = 空
   const initial: UITube[] = [['B', 'B', '?', '?'], ['', '', '', '']];
 
-  test('0手のときは元盤面の ? 位置をそのまま指す', () => {
+  test('0手のときは自分自身の座標を指す', () => {
     const origins = traceOrigins(initial, [], 0);
     expect(origins[0]).toEqual([
       { tube: 0, index: 0 },
       { tube: 0, index: 1 },
-      null,
-      null,
+      { tube: 0, index: 2 },
+      { tube: 0, index: 3 },
     ]);
     expect(origins[1]).toEqual([]);
   });
 
-  test('注いだ先でも ? 由来セルは元座標を保つ', () => {
-    // B,B を空ボトルへ注ぐと試験管1 には ? 由来セルだけが残る
+  test('注いだ先のセルも元の試験管の座標を保つ', () => {
+    // B,B を空ボトルへ注ぐ。注ぎ先の2マスは元は試験管1 の上2マス。
     const origins = traceOrigins(initial, [{ from: 0, to: 1 }], 1);
     expect(origins[0]).toEqual([{ tube: 0, index: 0 }, { tube: 0, index: 1 }]);
-    expect(origins[1]).toEqual([null, null]);
+    expect(origins[1]).toEqual([{ tube: 0, index: 2 }, { tube: 0, index: 3 }]);
   });
 
   test('? 由来セル自体が移動しても元座標を保つ', () => {
@@ -179,7 +127,7 @@ describe('traceOrigins', () => {
   });
 });
 
-describe('applyRevealAtOrigins', () => {
+describe('applyEditsAtOrigins', () => {
   // 元盤面: 試験管1 = A,A,?,?（内部 ['?','?','A','A']）, 試験管2 = 空
   const initial: UITube[] = [['A', 'A', '?', '?'], ['', '', '', '']];
   const origins = traceOrigins(initial, [{ from: 0, to: 1 }], 1);
@@ -188,14 +136,24 @@ describe('applyRevealAtOrigins', () => {
 
   test('途中盤面で判明した色を元盤面の該当セルへ書き戻す', () => {
     const next: UITube[] = [['', '', 'D', '?'], ['', '', 'A', 'A']];
-    expect(applyRevealAtOrigins(initial, origins, mid, next)).toEqual([
+    expect(applyEditsAtOrigins(initial, origins, mid, next)).toEqual([
       ['A', 'A', 'D', '?'],
       ['', '', '', ''],
     ]);
   });
 
-  test('? 由来でないセルの変更は書き戻さない', () => {
-    const next: UITube[] = [['', '', '?', '?'], ['', '', 'A', 'D']];
-    expect(applyRevealAtOrigins(initial, origins, mid, next)).toEqual(initial);
+  test('既知色の訂正も元のセルへ書き戻す（注ぎ先で直しても元の試験管へ）', () => {
+    // 注ぎ先（試験管2）の一番上 A は、元盤面では試験管1 の一番上のセル
+    const next: UITube[] = [['', '', '?', '?'], ['', '', 'D', 'A']];
+    expect(applyEditsAtOrigins(initial, origins, mid, next)).toEqual([
+      ['D', 'A', '?', '?'],
+      ['', '', '', ''],
+    ]);
+  });
+
+  test('元のセルが旧値と一致しなければ書き戻さない', () => {
+    const target: UITube[] = [['X', 'A', '?', '?'], ['', '', '', '']];
+    const next: UITube[] = [['', '', '?', '?'], ['', '', 'D', 'A']];
+    expect(applyEditsAtOrigins(target, origins, mid, next)).toEqual(target);
   });
 });

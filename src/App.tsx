@@ -12,12 +12,10 @@ import { formatTubes } from './report/formatBoard';
 import { detectReveal } from './reveal';
 import {
   applyRevealToEntry,
-  applyRevealToInitial,
-  applyRevealAtOrigins,
+  applyEditsAtOrigins,
   applyConfirms,
   revertConfirms,
   traceOrigins,
-  isStartState,
   isInitialState,
 } from './board';
 import type { UITube, SolveResult, Move } from './solver/types';
@@ -109,68 +107,45 @@ function App() {
   const handleTubesChange = (newTubes: UITube[]) => {
     setError(validateColorCounts(newTubes));
 
-    // speculative の途中盤面では ? 由来セルが移動しているため、単純な座標比較では
-    // 書き戻せない。traceOrigins で各セルの元座標を引いてから反映する。
-    const specOrigins =
-      result?.type === 'speculative' && initialTubes && !isStartState(newTubes)
+    // 手を1手でも進めると、途中盤面の (t, i) と元盤面の (t, i) は同じセルとは限らない
+    // （注いだセルは別の試験管へ移っている）。traceOrigins で各セルの元座標を引き、
+    // 判明・訂正をその位置へ書き戻す。1手も進めていなければ盤面＝元盤面なので不要。
+    const origins =
+      completedCount > 0 && initialTubes && result && 'moves' in result
         ? traceOrigins(initialTubes, result.moves, completedCount)
         : null;
 
     // 保存盤面があれば、判明/訂正をそこへ自動反映（再探索・ステップ送りとは独立）。
     if (savedBoard) {
-      const updated = specOrigins
-        ? applyRevealAtOrigins(savedBoard.tubes, specOrigins, tubes, newTubes)
+      const updated = origins
+        ? applyEditsAtOrigins(savedBoard.tubes, origins, tubes, newTubes)
         : applyRevealToEntry(savedBoard.tubes, tubes, newTubes);
       if (JSON.stringify(updated) !== JSON.stringify(savedBoard.tubes)) {
         saveBoard(updated);
       }
     }
 
+    // 編集を元盤面へ畳み込んだもの。手順の途中でなければ入力そのものが元盤面。
+    const updatedInitial: UITube[] =
+      origins && initialTubes
+        ? applyEditsAtOrigins(initialTubes, origins, tubes, newTubes)
+        : newTubes;
+
     // reveal（? を具体色へ確定入力）なら、解・進捗を消さず盤面へ反映するだけ。
     // 推測が当たっていれば継続、外れていれば「この盤面から再探索」でリカバリする。
-    // partial の手順は '?' セルを動かさないので、判明色は initialTubes の同じ内部
-    // インデックスへ埋め戻せる（applyRevealToInitial のコメント参照）。埋め戻さないと
-    // ステップ戻しで initialTubes から再生した瞬間、入力済みの判明色がすべて ? に戻る。
     if (result && detectReveal(tubes, newTubes)) {
-      // speculative も元座標が分かるので元レイアウトへ畳み込める。畳み込んでおかないと、
-      // ステップ送り（initialTubes からの再生）で手入力した判明色が消えてしまう。
-      if (result.type === 'speculative' && specOrigins && initialTubes) {
-        const folded = applyRevealAtOrigins(initialTubes, specOrigins, tubes, newTubes);
-        if (movesRemainValid(folded, result.moves)) setInitialTubes(folded);
-      }
-      if (result.type === 'partial' && initialTubes) {
-        const folded = applyRevealToInitial(initialTubes, tubes, newTubes);
-        // '?' が具体色に変わると注ぎ出すブロックが伸び、手順が成立しなくなることがある
-        // （例: ['?','A'] → ['A','A'] で1マスしか空きの無い先へ2マス注ぐ）。
-        // 成立するときだけ採用し、駄目なら従来どおり ? のまま残す（再探索で立て直す）。
-        if (movesRemainValid(folded, result.moves)) setInitialTubes(folded);
+      // '?' が具体色に変わると注ぎ出すブロックが伸び、手順が成立しなくなることがある
+      // （例: ['?','A'] → ['A','A'] で1マスしか空きの無い先へ2マス注ぐ）。
+      // 成立するときだけ元盤面へ採用する。畳み込まないと、ステップ戻しで元盤面から
+      // 再生した瞬間に入力済みの判明色がすべて ? へ戻ってしまう。
+      if ('moves' in result && movesRemainValid(updatedInitial, result.moves)) {
+        setInitialTubes(updatedInitial);
       }
       setTubes(newTubes);
       return;
     }
 
-    // Compute new initial state (? propagation: map edits from mid-solution back to initial).
-    // Diff must be done at the InternalTube (bottom-to-top) level, not UITube level.
-    // After moves, the ? may sit at a different UITube index than in initialTubes because
-    // cells that were originally above it have been moved away — but its InternalTube index
-    // is invariant (the solver never moves ? cells).
-    const updatedInitial: UITube[] = (completedCount > 0 && initialTubes)
-      ? (() => {
-          const initInternal = initialTubes.map(uiToInternal);
-          const midInternal  = tubes.map(uiToInternal);
-          const newInternal  = newTubes.map(uiToInternal);
-          return initInternal.map((initTube, ti) =>
-            internalToUI(initTube.map((cell, li) => {
-              const prev = midInternal[ti]?.[li];
-              const next = newInternal[ti]?.[li];
-              return (prev !== undefined && next !== undefined && prev !== next) ? next : cell;
-            }))
-          );
-        })()
-      : newTubes;
-
-    // If a solution exists, check whether all its moves are still valid from the new initial state.
-    // If so, preserve the result and replay to the current progress position.
+    // 手順が成立し続けるなら、解と進捗を保ったまま現在位置まで再生し直す。
     if (result && 'moves' in result && movesRemainValid(updatedInitial, result.moves)) {
       let midState = updatedInitial.map(uiToInternal);
       for (let i = 0; i < completedCount; i++) {
@@ -181,10 +156,12 @@ function App() {
       return;
     }
 
-    // Default: clear result and reset to the new initial state
+    // 手順が成立しなくなった: 解を捨て、入力後の盤面をそのまま起点にする。
+    // 手を進めた後は途中盤面が起点になる。元盤面へ巻き戻すと、ゲーム側は手順を
+    // 進めた状態のままなので実態とずれてしまう。
     setResult(null);
     setCompletedCount(0);
-    setTubes(updatedInitial);
+    setTubes(newTubes);
     setInitialTubes(null);
   };
 
