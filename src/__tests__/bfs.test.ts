@@ -220,6 +220,19 @@ describe('solve – phase 2 (unknowns present)', () => {
   });
 });
 
+// 元盤面で ? だったセルが、上下の隣接セルと同じ色になっていないこと。
+function expectNoAdjacentSameColor(original: PuzzleState, assumed: PuzzleState): void {
+  for (let t = 0; t < original.length; t++) {
+    for (let i = 0; i < original[t].length; i++) {
+      if (original[t][i] !== '?') continue;
+      for (const j of [i - 1, i + 1]) {
+        if (assumed[t][j] === undefined) continue;
+        expect(assumed[t][i]).not.toBe(assumed[t][j]);
+      }
+    }
+  }
+}
+
 describe('solve – speculative (few unknowns)', () => {
   // tube0 = three A's, tube1 = three B's, tube2 = two ? that must be one A + one B.
   // Both fillings (A-below-B, B-below-A) are solvable, but via different move sequences.
@@ -276,8 +289,9 @@ describe('solve – speculative (few unknowns)', () => {
     expect(result.moves.every(m => m.confirms === undefined)).toBe(true);
   });
 
-  // 見えているブロックの真下の ? は、そのブロックと同じ色ではありえない。
+  // ? のセルは、上下に隣り合うセルと同じ色ではありえない。
   // 同じ色ならゲーム画面では1つのブロックとして見えるので ? にならないため。
+  // 隣が既知色でも ? でも同じ（隠れたセル同士も同色にはならない）。
   test('見えているブロックの真下に同じ色を割り当てない', () => {
     // tube0 は UI 表記で 'BB??'。internal の index2・index3 が見えている B ブロック。
     // index1 に B を当てると「BBB の塊が見えていたはず」という矛盾になる。
@@ -294,14 +308,19 @@ describe('solve – speculative (few unknowns)', () => {
     for (const { tube, index, color } of result.moves.flatMap(m => m.confirms ?? [])) {
       assumed[tube][index] = color;
     }
-    for (let t = 0; t < state.length; t++) {
-      for (let i = 0; i < state[t].length; i++) {
-        if (state[t][i] !== '?') continue;
-        const above = state[t][i + 1];
-        if (above === undefined || above === '?') continue;
-        expect(assumed[t][i]).not.toBe(above);
-      }
-    }
+    expectNoAdjacentSameColor(state, assumed);
+  });
+
+  test('隣り合う ? 同士にも同じ色を割り当てない', () => {
+    // tube0 は UI 表記で 'AA??'。色数の辻褄から ? は B・B しかありえないが、
+    // それだと隠れた2マスが同色になり、ゲーム画面では1ブロックとして見えるはず。
+    // 成立する色当てが無いので、推定解ではなく部分解（? の露出手順）になる。
+    const state: PuzzleState = [
+      ['?', '?', 'A', 'A'],
+      ['A', 'A'],
+      ['B', 'B'],
+    ];
+    expect(solve(state).type).toBe('partial');
   });
 
   test('returns partial when no filling of the unknowns is solvable', () => {
