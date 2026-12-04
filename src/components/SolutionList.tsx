@@ -1,3 +1,4 @@
+import { canResearch } from '../solver/types';
 import type { SolveResult, Move, UITube } from '../solver/types';
 import { ReportBoardSection } from './ReportBoardSection';
 
@@ -8,10 +9,13 @@ interface SolutionListProps {
   onStepToggle: (index: number) => void;
   onReset: () => void;
   onResearch?: () => void;
-  isResearch?: boolean;
+  // 手順を進めた途中盤面から探し直した結果か。解なし時の文面を切り替える。
+  fromMidProcedure?: boolean;
 }
 
-export function SolutionList({ result, completedCount, boardTubes, onStepToggle, onReset, onResearch, isResearch }: SolutionListProps) {
+export function SolutionList({ result, completedCount, boardTubes, onStepToggle, onReset, onResearch, fromMidProcedure }: SolutionListProps) {
+  const researchButton =
+    onResearch && canResearch(result) ? <ResearchButton onResearch={onResearch} /> : null;
   if (!result) {
     return <p style={{ color: 'var(--app-muted)' }}>試験管を入力して「解く」を押してください</p>;
   }
@@ -19,7 +23,7 @@ export function SolutionList({ result, completedCount, boardTubes, onStepToggle,
   if (result.type === 'unsolvable') {
     return (
       <div>
-        {isResearch ? (
+        {fromMidProcedure ? (
           <>
             <p style={{ color: 'var(--app-warning)', marginBottom: '0.5rem' }}>
               この盤面（手順の途中）からは解が見つかりませんでした。
@@ -39,7 +43,7 @@ export function SolutionList({ result, completedCount, boardTubes, onStepToggle,
             <ReportBoardSection tubes={boardTubes} deep={result.deep} />
           </>
         )}
-        {onResearch && <ResearchButton onResearch={onResearch} />}
+        {researchButton}
       </div>
     );
   }
@@ -59,7 +63,7 @@ export function SolutionList({ result, completedCount, boardTubes, onStepToggle,
           <p style={{ fontSize: '0.9rem', color: 'var(--app-muted)' }}>
             動かせる既知のブロックが無く、? を判明させる手順がありません。
           </p>
-          {onResearch && <ResearchButton onResearch={onResearch} />}
+          {researchButton}
         </div>
       );
     }
@@ -79,7 +83,7 @@ export function SolutionList({ result, completedCount, boardTubes, onStepToggle,
         <p style={{ marginTop: '1rem', fontSize: '0.9rem', color: 'var(--app-hint)' }}>
           すべて実行すると <strong>{tubeLabels}</strong> の ? が判明します（{revealCount}個）。判明した色を入力して「この盤面から再探索」を押してください。
         </p>
-        {onResearch && <ResearchButton onResearch={onResearch} />}
+        {researchButton}
       </div>
     );
   }

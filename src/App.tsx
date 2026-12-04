@@ -6,7 +6,7 @@ import { ShapeLegend } from './components/ShapeLegend';
 import { useSavedBoard } from './hooks/useSavedBoard';
 import { validateTubes, validateColorCounts } from './solver/constraints';
 import { applyMove, isValidMove } from './solver/bfs';
-import { uiToInternal, internalToUI, normalizeTube } from './solver/types';
+import { uiToInternal, internalToUI, normalizeTube, canResearch } from './solver/types';
 import { inferUnknowns } from './solver/infer';
 import { formatTubes } from './report/formatBoard';
 import { detectReveal } from './reveal';
@@ -66,7 +66,7 @@ function App() {
   const [deepMode, setDeepMode] = useState(false);
   const [deepSolving, setDeepSolving] = useState(false);
   const [deepThreshold, setDeepThreshold] = useState(0);
-  const [resultIsResearch, setResultIsResearch] = useState(false);
+  const [fromMidProcedure, setFromMidProcedure] = useState(false);
   const [mode, setMode] = useState<'solver' | 'simulation'>('solver');
   const [simHistory, setSimHistory] = useState<UITube[][]>([]);
   const [copied, setCopied] = useState(false);
@@ -91,7 +91,7 @@ function App() {
   const resetProgress = () => {
     setCompletedCount(0);
     setInitialTubes(null);
-    setResultIsResearch(false);
+    setFromMidProcedure(false);
   };
 
   const handleTubeCountChange = (delta: number) => {
@@ -199,7 +199,10 @@ function App() {
     setResult(null);
     setCompletedCount(0);
     setInitialTubes(board);
-    setResultIsResearch(isResearch);
+    // 解なし時の文面を「手順の途中から探したが駄目だった」に切り替えるためのフラグ。
+    // 1手も進めていなければ探索対象は入力した盤面そのものなので通常の文面を出す
+    // （解なし → 深い探索モードをオン → もう一度「解く」の流れがここに当たる）。
+    setFromMidProcedure(isResearch && completedCount > 0);
 
     // 初期状態（空き1本以上＋他は満杯）から解き始めるときだけ、その盤面を記憶しておく。
     // 「最初からやり直す」の戻り先になり、手順中に判明した色もここへ書き戻される。
@@ -267,6 +270,12 @@ function App() {
   };
 
   const handleSolve = () => {
+    // 「この盤面から再探索」が出ている状態なら、そのボタンと同じ動作にする。
+    // 途中盤面を補完で書き換えたり、記憶盤面を上書きしたりしない。
+    if (canResearch(result)) {
+      runSolve(tubes, true);
+      return;
+    }
     // 入力の省略を補ってから解く: 底側が未入力の試験管は ? で埋め、
     // 一意に決まる ? は具体色へ推定する。補完後の盤面がそのまま保存対象になる。
     const board = inferUnknowns(autoFillUnknown(tubes));
@@ -331,7 +340,7 @@ function App() {
     setError(null);
     setCompletedCount(0);
     setInitialTubes(null);
-    setResultIsResearch(false);
+    setFromMidProcedure(false);
     setSimHistory([]);
   };
 
@@ -503,7 +512,7 @@ function App() {
               onStepToggle={handleStepToggle}
               onReset={handleReset}
               onResearch={() => runSolve(tubes, true)}
-              isResearch={resultIsResearch}
+              fromMidProcedure={fromMidProcedure}
             />
           )}
         </div>

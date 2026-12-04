@@ -77,7 +77,7 @@ describe('SolutionList 再探索・文言分岐', () => {
     expect(screen.getByRole('button', { name: 'この盤面から再探索' })).toBeInTheDocument();
   });
 
-  test('unsolvable かつ isResearch で途中盤面向け文言を出し共有ボタンを出さない', () => {
+  test('unsolvable かつ fromMidProcedure で途中盤面向け文言を出し共有ボタンを出さない', () => {
     vi.stubEnv('VITE_REPORT_ENDPOINT', 'https://example.com/exec');
     render(
       <SolutionList
@@ -87,7 +87,7 @@ describe('SolutionList 再探索・文言分岐', () => {
         onStepToggle={vi.fn()}
         onReset={vi.fn()}
         onResearch={vi.fn()}
-        isResearch
+        fromMidProcedure
       />
     );
     expect(
@@ -99,7 +99,7 @@ describe('SolutionList 再探索・文言分岐', () => {
     expect(screen.getByRole('button', { name: 'この盤面から再探索' })).toBeInTheDocument();
   });
 
-  test('unsolvable かつ isResearch=false は従来文言＋共有ボタン', () => {
+  test('unsolvable かつ fromMidProcedure=false は従来文言＋共有ボタン', () => {
     vi.stubEnv('VITE_REPORT_ENDPOINT', 'https://example.com/exec');
     render(
       <SolutionList
