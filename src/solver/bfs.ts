@@ -105,7 +105,9 @@ class MinHeap<T> {
 const MAX_STATES = 1_000_000;
 const SPECULATIVE_ATTEMPTS = 30;
 // 制約を満たす色当てを引くまでのシャッフル回数の上限（1回の探索試行あたり）。
-const PLAUSIBLE_SAMPLE_TRIES = 50;
+// ? が多いほど制約を満たす並びは稀になるが、シャッフル＋検査は1回あたり数十要素の
+// 走査で済み、1回の探索（最大 SPECULATIVE_MAX_STATES 状態）に比べれば無視できる。
+const PLAUSIBLE_SAMPLE_TRIES = 500;
 const SPECULATIVE_MAX_STATES = 200_000;
 // partial（? の露出）探索の予算。? を含む盤面は isValidMove が凍結した試験管を
 // 弾くぶん自由度が低く、到達状態数は具体色ソルバーより小さい。予算に達した場合は
@@ -234,18 +236,21 @@ function applyAssignment(state: PuzzleState, pool: string[]): PuzzleState {
   );
 }
 
-// 見えているブロックの真下にある ? は、そのブロックと同じ色ではありえない。
-// 同じ色ならゲーム画面では1つのブロックとして見えるはずで、? として入力されない。
-// （'BB??' と入力された時点で、3マス目が B でないことが分かっている）
-// この制約を満たさない色当ては、実際には起こりえない盤面なので試さない。
+// ? のセルは、上下に隣り合うセルと同じ色ではありえない。同じ色ならゲーム画面では
+// 1つのブロックとして見えるはずで、? として入力されないため。
+// （'BB??' と入力された時点で、3マス目が B でないことも、3マス目と4マス目が
+//   同色でないことも分かっている）
+// inferUnknowns の possibleColors と同じ制約。満たさない色当ては実際には
+// 起こりえない盤面なので試さない。
 function fillingIsPlausible(initialState: PuzzleState, filled: PuzzleState): boolean {
   for (let t = 0; t < initialState.length; t++) {
     const tube = initialState[t];
     for (let i = 0; i < tube.length; i++) {
       if (tube[i] !== '?') continue;
-      const above = tube[i + 1]; // InternalTube は bottom-to-top なので i+1 が真上
-      if (above === undefined || above === '?') continue;
-      if (filled[t][i] === above) return false;
+      // InternalTube は bottom-to-top。i-1 が真下、i+1 が真上。
+      for (const j of [i - 1, i + 1]) {
+        if (filled[t][j] !== undefined && filled[t][i] === filled[t][j]) return false;
+      }
     }
   }
   return true;
