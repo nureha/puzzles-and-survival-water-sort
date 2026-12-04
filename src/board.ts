@@ -51,40 +51,6 @@ export function applyRevealToEntry(
   return entryInt.map(internalToUI);
 }
 
-// partial の露出手順で判明した色を、元レイアウト（initialTubes）の同じ内部インデックスへ
-// 埋め戻して返す。ステップ戻し（initialTubes からの再生）で判明色が ? に戻るのを防ぐ。
-//
-// 同一セルであることの根拠: partial の手順は '?' セルを動かさない。isValidMove が
-// トップ '?' の試験管を from にも to にも選ばないため、'?' の上に積まれるのは常に既知色で、
-// '?' 自身は下から数えた位置（InternalTube のインデックス）を手順中ずっと保つ。
-// よって途中盤面の (t, i) と元レイアウトの (t, i) は同じセルを指す。
-// speculative の手順は ? 由来のセルが移動するためこの性質が無い。呼び出し側で
-// result.type === 'partial' に限定すること。
-export function applyRevealToInitial(
-  initialTubes: UITube[],
-  oldTubes: UITube[],
-  newTubes: UITube[],
-): UITube[] {
-  const initInt = initialTubes.map(uiToInternal);
-  const oldInt = oldTubes.map(uiToInternal);
-  const newInt = newTubes.map(uiToInternal);
-
-  for (let t = 0; t < initInt.length; t++) {
-    const initTube = initInt[t];
-    const oldTube = oldInt[t];
-    const newTube = newInt[t];
-    if (!oldTube || !newTube) continue; // 本数不一致は無視
-    for (let i = 0; i < initTube.length; i++) {
-      if (initTube[i] !== '?') continue; // 既知色のセルは触らない
-      if (oldTube[i] !== '?') continue; // 途中盤面でも '?' だったセルのみ（長さ不足は undefined で弾かれる）
-      const nv = newTube[i];
-      if (nv === undefined || nv === '?' || nv === '') continue; // 具体色への確定のみ
-      initTube[i] = nv;
-    }
-  }
-  return initInt.map(internalToUI);
-}
-
 // 推定色を元盤面へ書き込む。対象セルが '?' のときだけ書く（既知色は上書きしない）。
 export function applyConfirms(tubes: UITube[], confirms: ConfirmedCell[]): UITube[] {
   const internal = tubes.map(uiToInternal);
@@ -106,9 +72,10 @@ export function revertConfirms(tubes: UITube[], confirms: ConfirmedCell[]): UITu
 
 export type CellOrigin = { tube: number; index: number };
 
-// initialTubes から moves を count 手適用した盤面について、各セルが元盤面のどの '?' から
-// 来たかを返す（'?' 由来でないセルは null）。手順の途中でユーザーが入力した判明色を、
-// 元盤面の正しいセルへ畳み込むために使う。
+// initialTubes から moves を count 手適用した盤面について、各セルが元盤面のどの位置から
+// 来たかを返す。手順の途中でユーザーが入力・訂正した色を、元盤面の正しいセルへ
+// 畳み込むために使う。手を進めた後は途中盤面の (t, i) と元盤面の (t, i) が
+// 同じセルとは限らないので、この対応付けが要る。
 // 注ぎ枚数は applyMove の実挙動（試験管の長さの差）から求めるので、実装がずれない。
 export function traceOrigins(
   initialTubes: UITube[],
@@ -117,7 +84,7 @@ export function traceOrigins(
 ): (CellOrigin | null)[][] {
   let state = initialTubes.map(uiToInternal);
   let origins: (CellOrigin | null)[][] = state.map((tube, t) =>
-    tube.map((cell, i) => (cell === '?' ? { tube: t, index: i } : null)),
+    tube.map((_cell, i) => ({ tube: t, index: i })),
   );
 
   for (let m = 0; m < count && m < moves.length; m++) {
@@ -136,10 +103,12 @@ export function traceOrigins(
   return origins;
 }
 
-// 途中盤面で判明した色（? → 具体色）を、traceOrigins が示す元座標経由で target へ書き戻す。
+// 途中盤面での編集を、traceOrigins が示す元座標経由で target へ書き戻す。
 // target は元盤面でも記憶盤面でもよい（どちらも元座標で索けるため）。
-// 書き込むのは target の該当セルが '?' のときだけ。
-export function applyRevealAtOrigins(
+// - 判明（? → 具体色）: target の該当セルが '?' のとき書く。
+// - 訂正（具体色 → 別の具体色）: target の該当セルが旧値と一致するとき書く。
+// いずれも一致しなければスキップし、関係のないセルを書き潰さないようにする。
+export function applyEditsAtOrigins(
   target: UITube[],
   origins: (CellOrigin | null)[][],
   oldTubes: UITube[],
@@ -151,12 +120,14 @@ export function applyRevealAtOrigins(
 
   for (let t = 0; t < oldInt.length; t++) {
     for (let i = 0; i < oldInt[t].length; i++) {
-      if (oldInt[t][i] !== '?') continue; // 判明（?→具体色）のみ
       const nv = newInt[t]?.[i];
-      if (nv === undefined || nv === '?' || nv === '') continue;
+      if (nv === undefined || nv === '?' || nv === '') continue; // 具体色への変更のみ
+      const ov = oldInt[t][i];
+      if (ov === nv) continue; // 変化なし
       const origin = origins[t]?.[i];
       if (!origin) continue;
-      if (targetInt[origin.tube]?.[origin.index] === '?') {
+      const current = targetInt[origin.tube]?.[origin.index];
+      if (ov === '?' ? current === '?' : current === ov) {
         targetInt[origin.tube][origin.index] = nv;
       }
     }
