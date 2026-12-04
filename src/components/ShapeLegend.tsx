@@ -26,6 +26,9 @@ const LEGEND: { letter: string; symbol: ReactNode; label: string; rotate?: numbe
   { letter: 'K', symbol: 'II', label: 'イコール縦' },
   { letter: 'L', symbol: '△', label: '三角形' },
   { letter: 'M', symbol: <DartIcon />, label: '矢じり' },
+  // U+2716 は絵文字異体字列を持ち、環境によっては色付き絵文字で描かれて
+  // 背景色に応じた文字色が効かなくなる。U+FE0E でテキスト表示に固定する。
+  { letter: 'N', symbol: '\u2716\uFE0E', label: 'バツ' },
 ];
 
 export function ShapeLegend() {

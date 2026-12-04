@@ -12,6 +12,7 @@ export const LETTER_COLORS: Record<string, string> = {
   K: '#7c4dff',
   L: '#4dd0e1',
   M: '#c5907b',
+  N: '#636466',
 };
 
 export function textColorForBg(bgHex: string): string {
