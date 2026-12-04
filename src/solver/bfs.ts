@@ -104,6 +104,8 @@ class MinHeap<T> {
 
 const MAX_STATES = 1_000_000;
 const SPECULATIVE_ATTEMPTS = 30;
+// 制約を満たす色当てを引くまでのシャッフル回数の上限（1回の探索試行あたり）。
+const PLAUSIBLE_SAMPLE_TRIES = 50;
 const SPECULATIVE_MAX_STATES = 200_000;
 // partial（? の露出）探索の予算。? を含む盤面は isValidMove が凍結した試験管を
 // 弾くぶん自由度が低く、到達状態数は具体色ソルバーより小さい。予算に達した場合は
@@ -232,6 +234,33 @@ function applyAssignment(state: PuzzleState, pool: string[]): PuzzleState {
   );
 }
 
+// 見えているブロックの真下にある ? は、そのブロックと同じ色ではありえない。
+// 同じ色ならゲーム画面では1つのブロックとして見えるはずで、? として入力されない。
+// （'BB??' と入力された時点で、3マス目が B でないことが分かっている）
+// この制約を満たさない色当ては、実際には起こりえない盤面なので試さない。
+function fillingIsPlausible(initialState: PuzzleState, filled: PuzzleState): boolean {
+  for (let t = 0; t < initialState.length; t++) {
+    const tube = initialState[t];
+    for (let i = 0; i < tube.length; i++) {
+      if (tube[i] !== '?') continue;
+      const above = tube[i + 1]; // InternalTube は bottom-to-top なので i+1 が真上
+      if (above === undefined || above === '?') continue;
+      if (filled[t][i] === above) return false;
+    }
+  }
+  return true;
+}
+
+// 制約を満たす色当てをランダムに引く。満たさない引きで探索の試行回数を
+// 使い切らないよう、ここで引き直してから探索に渡す。
+function samplePlausibleFilling(initialState: PuzzleState, pool: string[]): PuzzleState | null {
+  for (let i = 0; i < PLAUSIBLE_SAMPLE_TRIES; i++) {
+    const candidate = applyAssignment(initialState, fisherYates(pool));
+    if (fillingIsPlausible(initialState, candidate)) return candidate;
+  }
+  return null;
+}
+
 // Enumerates every distinct ordering of the color pool, up to `limit`. Returns null if
 // more than `limit` distinct orderings exist (caller should sample randomly instead).
 // Colors are visited in sorted order so the enumeration — and thus the chosen
@@ -350,6 +379,7 @@ function solveSpeculative(
     for (const assignment of assignments) {
       if (budget <= 0) break;
       const testState = applyAssignment(initialState, assignment);
+      if (!fillingIsPlausible(initialState, testState)) continue;
       const base = explored;
       const { moves, states } = solveConcrete(testState, budget, n => onProgress?.(base + n));
       explored += states;
@@ -365,8 +395,8 @@ function solveSpeculative(
   // Too many unknowns to enumerate: sample random fillings with a lighter per-attempt
   // budget to bound total work.
   for (let attempt = 0; attempt < SPECULATIVE_ATTEMPTS; attempt++) {
-    const assignment = fisherYates(pool);
-    const testState = applyAssignment(initialState, assignment);
+    const testState = samplePlausibleFilling(initialState, pool);
+    if (!testState) break; // 制約を満たす色当てが引けない → 推定を諦めて部分解へ
     const { moves } = solveAstar(testState, SPECULATIVE_MAX_STATES, onProgress);
     if (moves) {
       const markedMoves = markSpeculativeMoves(initialState, testState, moves);

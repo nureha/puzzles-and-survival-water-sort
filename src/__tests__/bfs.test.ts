@@ -276,6 +276,34 @@ describe('solve – speculative (few unknowns)', () => {
     expect(result.moves.every(m => m.confirms === undefined)).toBe(true);
   });
 
+  // 見えているブロックの真下の ? は、そのブロックと同じ色ではありえない。
+  // 同じ色ならゲーム画面では1つのブロックとして見えるので ? にならないため。
+  test('見えているブロックの真下に同じ色を割り当てない', () => {
+    // tube0 は UI 表記で 'BB??'。internal の index2・index3 が見えている B ブロック。
+    // index1 に B を当てると「BBB の塊が見えていたはず」という矛盾になる。
+    const state: PuzzleState = [
+      ['?', '?', 'B', 'B'],
+      ['B'],
+      ['A', 'A', 'A'],
+    ];
+    const result = solve(state);
+    expect(result.type).toBe('speculative');
+    if (result.type !== 'speculative') return;
+
+    const assumed: PuzzleState = state.map(tube => [...tube]);
+    for (const { tube, index, color } of result.moves.flatMap(m => m.confirms ?? [])) {
+      assumed[tube][index] = color;
+    }
+    for (let t = 0; t < state.length; t++) {
+      for (let i = 0; i < state[t].length; i++) {
+        if (state[t][i] !== '?') continue;
+        const above = state[t][i + 1];
+        if (above === undefined || above === '?') continue;
+        expect(assumed[t][i]).not.toBe(above);
+      }
+    }
+  });
+
   test('returns partial when no filling of the unknowns is solvable', () => {
     // Two full mixed tubes, no buffer: unsolvable regardless of the single ? filling.
     const state: PuzzleState = [
