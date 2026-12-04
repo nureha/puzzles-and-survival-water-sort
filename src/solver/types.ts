@@ -43,6 +43,12 @@ export type SolveResult =
   | { type: 'unsolvable'; deep?: boolean }
   | { type: 'partial'; moves: Move[]; revealHints: RevealHint[] };
 
+// 「この盤面から再探索」の余地がある結果か。solved は解けているので対象外。
+// 結果パネルの再探索ボタンの表示条件であり、「解く」が再探索へ切り替わる条件でもある。
+export function canResearch(result: SolveResult | null): boolean {
+  return result !== null && result.type !== 'solved';
+}
+
 // UITube (top-to-bottom, length 4) → InternalTube (bottom-to-top stack)
 export function uiToInternal(uiTube: UITube): InternalTube {
   return [...uiTube].filter(c => c !== '').reverse();
